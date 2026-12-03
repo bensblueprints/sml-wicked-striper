@@ -1240,16 +1240,12 @@
 
 <script>
   // ========== CONFIGURATION ==========
-  const SITE_ID = '63f0e106-c602-4e7c-8f72-36d8dd69011b';
-  const NETLIFY_TOKEN = 'nfp_nmPGk8mXZ7CuCWkNLNhNUnKvMoyXJ4ACf59d';
   const PASSWORD_HASH = '19e86a91003b7fd4eb60d2b2e1b710413bb15f95a36884e2e58b818a6add67d5';
-  const FORM_NAME = 'booking';
   const PER_PAGE = 20;
 
   let allBookings = [];
   let filteredBookings = [];
   let currentPage = 1;
-  let formId = null;
 
   // ========== AUTH ==========
   async function sha256(message) {
@@ -1295,75 +1291,12 @@
   }
 
   // ========== DATA FETCHING ==========
-  async function getFormId() {
-    if (formId) return formId;
-    const resp = await fetch(`https://api.netlify.com/api/v1/sites/${SITE_ID}/forms`, {
-      headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}` }
-    });
-    if (!resp.ok) throw new Error(`Failed to fetch forms: ${resp.status} ${resp.statusText}`);
-    const forms = await resp.json();
-    const bookingForm = forms.find(f => f.name === FORM_NAME);
-    if (!bookingForm) throw new Error(`Form "${FORM_NAME}" not found. Available forms: ${forms.map(f => f.name).join(', ') || 'none'}`);
-    formId = bookingForm.id;
-    return formId;
-  }
-
   async function fetchBookings() {
+    const cell = document.getElementById('bookings-body').insertRow().insertCell();
+    cell.colSpan = 9;
+    cell.textContent = 'View booking submissions in the Netlify dashboard.';
     const tbody = document.getElementById('bookings-body');
-    tbody.innerHTML = `<tr><td colspan="9"><div class="loading-state"><div class="loading-spinner"></div><div class="loading-text">Loading bookings...</div></div></td></tr>`;
-
-    try {
-      const fId = await getFormId();
-
-      // Fetch all submissions (paginate if needed)
-      let page = 1;
-      let allSubs = [];
-      let keepFetching = true;
-
-      while (keepFetching) {
-        const resp = await fetch(`https://api.netlify.com/api/v1/forms/${fId}/submissions?per_page=100&page=${page}`, {
-          headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}` }
-        });
-        if (!resp.ok) throw new Error(`Failed to fetch submissions: ${resp.status} ${resp.statusText}`);
-        const subs = await resp.json();
-        if (subs.length === 0) {
-          keepFetching = false;
-        } else {
-          allSubs = allSubs.concat(subs);
-          if (subs.length < 100) keepFetching = false;
-          page++;
-        }
-      }
-
-      allBookings = allSubs.map(s => {
-        const d = s.data || {};
-        const firstName = d.firstName || d['first-name'] || d.first_name || '';
-        const lastName = d.lastName || d['last-name'] || d.last_name || '';
-        const fullName = (firstName + ' ' + lastName).trim() || d.name || d.Name || d['full-name'] || d.fullName || '--';
-        return {
-          id: s.id,
-          created_at: s.created_at,
-          name: fullName,
-          email: d.email || d.Email || '--',
-          phone: d.phone || d.Phone || d.tel || '--',
-          trip_type: d.tripType || d['trip-type'] || d['Trip Type'] || d.trip_type || '--',
-          guests: d.guests || d.Guests || d['number-of-guests'] || d.numberOfGuests || '--',
-          preferred_date: d.date || d['preferred-date'] || d.preferredDate || d['Preferred Date'] || d.preferred_date || '--',
-          estimated_total: d.estimatedTotal || d['estimated-total'] || d['Estimated Total'] || d.total || d.estimated_total || '--',
-          notes: d.message || d.notes || d.Notes || d.Message || '',
-          raw: d
-        };
-      });
-
-      updateStats();
-      applyFilters();
-
-      const now = new Date();
-      document.getElementById('last-refresh').textContent = `Updated ${now.toLocaleTimeString()}`;
-    } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="9"><div class="error-state"><div class="error-text">Failed to load bookings</div><div class="error-detail">${escapeHtml(err.message)}</div></div></td></tr>`;
-      console.error(err);
-    }
+    tbody.replaceChildren(cell.parentElement);
   }
 
   // ========== STATUS MANAGEMENT ==========
@@ -1642,128 +1575,11 @@
 
   // ========== TRAFFIC / ANALYTICS ==========
   let trafficLoaded = false;
-  let pageviewFormId = null;
-
-  async function getPageviewFormId() {
-    if (pageviewFormId) return pageviewFormId;
-    const resp = await fetch(`https://api.netlify.com/api/v1/sites/${SITE_ID}/forms`, {
-      headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}` }
-    });
-    if (!resp.ok) return null;
-    const forms = await resp.json();
-    const pvForm = forms.find(f => f.name === 'pageview');
-    if (pvForm) { pageviewFormId = pvForm.id; return pvForm.id; }
-    return null;
-  }
-
   async function fetchTraffic() {
-    if (trafficLoaded) return;
     trafficLoaded = true;
-
-    try {
-      const pvFormId = await getPageviewFormId();
-      if (!pvFormId) {
-        document.getElementById('t-total').textContent = '0';
-        document.getElementById('t-week').textContent = '0';
-        document.getElementById('t-today').textContent = '0';
-        document.getElementById('t-topreferrer').textContent = 'No data yet';
-        document.getElementById('chart-container').innerHTML = '<div style="text-align:center;color:var(--gray-500);width:100%;padding:3rem 0;">No visitor data yet. Traffic tracking is active &mdash; data will appear as visitors come to the site.</div>';
-        document.getElementById('top-pages-body').textContent = 'No data yet.';
-        document.getElementById('top-sources-body').textContent = 'No data yet.';
-        document.getElementById('screen-sizes-body').textContent = 'No data yet.';
-        document.getElementById('devices-body').textContent = 'No data yet.';
-        return;
-      }
-
-      // Fetch all pageview submissions
-      let page = 1, allPV = [], keepGoing = true;
-      while (keepGoing) {
-        const resp = await fetch(`https://api.netlify.com/api/v1/forms/${pvFormId}/submissions?per_page=100&page=${page}`, {
-          headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}` }
-        });
-        if (!resp.ok) break;
-        const subs = await resp.json();
-        if (subs.length === 0) { keepGoing = false; } else { allPV = allPV.concat(subs); if (subs.length < 100) keepGoing = false; page++; }
-      }
-
-      // Parse pageview data
-      const visits = allPV.map(s => ({
-        page: s.data?.page || '/',
-        referrer: s.data?.referrer || 'direct',
-        timestamp: s.created_at || s.data?.timestamp,
-        screen: s.data?.screen || '',
-        ua: s.data?.ua || ''
-      }));
-
-      const now = new Date();
-      const weekAgo = new Date(now - 7 * 86400000);
-      const dayAgo = new Date(now - 86400000);
-
-      // Stats
-      document.getElementById('t-total').textContent = visits.length;
-      document.getElementById('t-week').textContent = visits.filter(v => new Date(v.timestamp) >= weekAgo).length;
-      document.getElementById('t-today').textContent = visits.filter(v => new Date(v.timestamp) >= dayAgo).length;
-
-      // Top referrer
-      const refCounts = {};
-      visits.forEach(v => {
-        let ref = v.referrer || 'direct';
-        try { ref = new URL(ref).hostname; } catch(e) { ref = ref || 'direct'; }
-        refCounts[ref] = (refCounts[ref] || 0) + 1;
-      });
-      const topRef = Object.entries(refCounts).sort((a,b) => b[1] - a[1])[0];
-      document.getElementById('t-topreferrer').textContent = topRef ? topRef[0] : '--';
-
-      // Daily chart (last 30 days)
-      const dailyCounts = {};
-      for (let i = 29; i >= 0; i--) {
-        const d = new Date(now - i * 86400000);
-        dailyCounts[d.toISOString().split('T')[0]] = 0;
-      }
-      visits.forEach(v => {
-        const day = new Date(v.timestamp).toISOString().split('T')[0];
-        if (dailyCounts.hasOwnProperty(day)) dailyCounts[day]++;
-      });
-      const chartData = Object.entries(dailyCounts).map(([date, count]) => ({ date, count }));
-      renderChart(chartData);
-
-      // Top pages
-      const pageCounts = {};
-      visits.forEach(v => { pageCounts[v.page] = (pageCounts[v.page] || 0) + 1; });
-      renderRankedList('top-pages-body', pageCounts, 'var(--teal)');
-
-      // Top sources
-      renderRankedList('top-sources-body', refCounts, 'var(--gold)');
-
-      // Screen sizes
-      const screenCounts = {};
-      visits.forEach(v => {
-        if (v.screen) {
-          const w = parseInt(v.screen);
-          const label = w <= 480 ? 'Mobile' : w <= 1024 ? 'Tablet' : 'Desktop';
-          screenCounts[label] = (screenCounts[label] || 0) + 1;
-        }
-      });
-      renderRankedList('screen-sizes-body', screenCounts, 'var(--green)');
-
-      // Devices (from UA)
-      const deviceCounts = {};
-      visits.forEach(v => {
-        const ua = v.ua.toLowerCase();
-        const device = ua.includes('iphone') || ua.includes('android') ? 'Mobile' :
-                       ua.includes('ipad') || ua.includes('tablet') ? 'Tablet' : 'Desktop';
-        const browser = ua.includes('chrome') && !ua.includes('edg') ? 'Chrome' :
-                        ua.includes('safari') && !ua.includes('chrome') ? 'Safari' :
-                        ua.includes('firefox') ? 'Firefox' :
-                        ua.includes('edg') ? 'Edge' : 'Other';
-        deviceCounts[browser + ' (' + device + ')'] = (deviceCounts[browser + ' (' + device + ')'] || 0) + 1;
-      });
-      renderRankedList('devices-body', deviceCounts, 'var(--blue)');
-
-    } catch (err) {
-      console.error('Traffic fetch error:', err);
-      document.getElementById('t-total').textContent = 'Error';
-    }
+    document.getElementById('t-total').textContent = 'Unavailable';
+    document.getElementById('chart-container').textContent =
+      'Traffic data is unavailable in this browser dashboard.';
   }
 
   function renderRankedList(containerId, counts, color) {
@@ -1800,36 +1616,9 @@
   }
 
   // ========== EMAIL NOTIFICATIONS ==========
-  async function saveNotifEmail() {
-    const email = document.getElementById('notif-email').value.trim();
-    if (!email) return;
-    try {
-      // Get the booking form ID
-      const fId = await getFormId();
-      // Set notification email on the Netlify site
-      const resp = await fetch(`https://api.netlify.com/api/v1/sites/${SITE_ID}`, {
-        method: 'PATCH',
-        headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notification_email: email })
-      });
-      // Also create a form notification hook
-      const hookResp = await fetch(`https://api.netlify.com/api/v1/sites/${SITE_ID}/notifications`, {
-        headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}` }
-      });
-      const hooks = hookResp.ok ? await hookResp.json() : [];
-      const existing = hooks.find(h => h.type === 'email' && h.event === 'submission_created');
-      if (!existing) {
-        await fetch(`https://api.netlify.com/api/v1/sites/${SITE_ID}/notifications`, {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${NETLIFY_TOKEN}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'email', event: 'submission_created', email: email, form_id: fId })
-        });
-      }
-      localStorage.setItem('ws_notif_email', email);
-      document.getElementById('notif-status').innerHTML = '<span style="color:var(--green);">&#10003; Email notification saved! You\'ll receive an email for each new booking.</span>';
-    } catch (err) {
-      document.getElementById('notif-status').innerHTML = '<span style="color:var(--red);">Error: ' + escapeHtml(err.message) + '</span>';
-    }
+  function saveNotifEmail() {
+    document.getElementById('notif-status').textContent =
+      'Manage booking notifications in the Netlify dashboard.';
   }
 
   // ========== GOOGLE ANALYTICS ==========
